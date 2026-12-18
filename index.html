@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>ESCape32 · Configurator</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="config.js"></script>
+  <script defer src="link.js"></script>
+  <script defer src="art.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+<header><div class="bar">
+  <div class="brand"><svg width="37" height="32" viewBox="0 0 37 32" fill="currentColor" aria-hidden="true"><path d="M1 16 10 2h25l-4 6H14l-2 3h15l-4 6H1zm2 4h19l-4 6H7L3 30H0z"/></svg><b>ESCape<span>32</span></b><small>Configurator</small></div>
+  <div class="actions"><button id="log" aria-label="Session log" class="plain"><i data-i="terminal"></i><span>Session log</span></button>
+  <span class="divider"></span><span id="state" role="status">Offline</span><button class="primary" id="connect"></button></div>
+</div></header>
+<div class="workspace">
+  <aside>
+    <div class="device">
+      <div class="over">ESC PROFILE <span>rev17.3</span></div>
+      <div id="board"></div>
+      <h2>FLYCOLOR3</h2>
+      <dl>
+        <div><dt>Connection</dt><dd id="transport">Offline</dd></div>
+        <div><dt>Temperature</dt><dd id="temperature">—</dd></div>
+        <div><dt>Electrical RPM</dt><dd id="rpm">—</dd></div>
+      </dl>
+      <p class="note" id="sample">Read the ESC to see its last reported values.</p>
+    </div>
+    <div id="files"><div class="over">SETTINGS FILE</div>
+      <button id="load"><i data-i="folder"></i>Import JSON</button>
+      <button id="export"><i data-i="download"></i>Export JSON</button>
+      <button id="defaults"><i data-i="history"></i>Factory defaults</button>
+      <input type="file" id="file" accept=".json,application/json" hidden>
+    </div>
+    <button class="plain guide" id="guide"><i data-i="help"></i>Connection guide</button>
+  </aside>
+  <main>
+    <div id="head">
+      <div><div class="over" id="subtitle">ESCAPE32</div><h1>ESC settings</h1><div class="detail" id="meta"></div></div>
+      <div class="actions">
+        <button id="undo" title="Undo changes" hidden><i data-i="undo"></i></button>
+        <button id="read"><i data-i="refresh"></i>Read ESC</button>
+        <button id="save" class="primary"><i data-i="save"></i>Write ESC</button>
+      </div>
+    </div>
+    <div id="notice" role="status"></div>
+    <nav aria-label="Settings categories" id="tabs"></nav>
+    <div id="settings"></div>
+    <footer><span id="foot"></span><button id="review" class="plain"></button></footer>
+  </main>
+</div>
+<dialog id="modal"><div class="dialoghead"><h2 id="modalTitle"></h2><button id="x" class="plain" aria-label="Close"><i data-i="close"></i></button></div><div id="content"></div><div id="buttons"></div></dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>
