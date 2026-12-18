@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="dark">
   <title>ESCape32 · Configurator</title>
   <link rel="stylesheet" href="style.css">
+  <script defer src="sound.js"></script>
   <script defer src="config.js"></script>
   <script defer src="link.js"></script>
   <script defer src="art.js"></script>
@@ -20,9 +21,10 @@
 <div class="workspace">
   <aside>
     <div class="device">
-      <div class="over">ESC PROFILE <span>rev17.3</span></div>
+      <div class="over">CONTROLLER <span id="revision">AUTO</span></div>
       <div id="board"></div>
-      <h2>FLYCOLOR3</h2>
+      <h2 id="target">ESCape32</h2>
+      <p class="note" id="hardware"></p>
       <dl>
         <div><dt>Connection</dt><dd id="transport">Offline</dd></div>
         <div><dt>Temperature</dt><dd id="temperature">—</dd></div>
@@ -30,10 +32,11 @@
       </dl>
       <p class="note" id="sample">Read the ESC to see its last reported values.</p>
     </div>
-    <div id="files"><div class="over">SETTINGS FILE</div>
+    <div id="files"><div class="over">SETTINGS</div>
       <button id="load"><i data-i="folder"></i>Import JSON</button>
       <button id="export"><i data-i="download"></i>Export JSON</button>
-      <button id="defaults"><i data-i="history"></i>Factory defaults</button>
+      <button id="restore" hidden><i data-i="undo"></i>Restore draft</button>
+      <button id="reset" disabled><i data-i="history"></i>Reset ESC</button>
       <input type="file" id="file" accept=".json,application/json" hidden>
     </div>
     <button class="plain guide" id="guide"><i data-i="help"></i>Connection guide</button>
@@ -43,8 +46,8 @@
       <div><div class="over" id="subtitle">ESCAPE32</div><h1>ESC settings</h1><div class="detail" id="meta"></div></div>
       <div class="actions">
         <button id="undo" title="Undo changes" hidden><i data-i="undo"></i></button>
-        <button id="read"><i data-i="refresh"></i>Read ESC</button>
-        <button id="save" class="primary"><i data-i="save"></i>Write ESC</button>
+        <button id="read" disabled><i data-i="refresh"></i>Read ESC</button>
+        <button id="save" class="primary" disabled><i data-i="save"></i>Write ESC</button>
       </div>
     </div>
     <div id="notice" role="status"></div>

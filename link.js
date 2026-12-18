@@ -1,6 +1,7 @@
 // USB serial and MAVLink 2 SERIAL_CONTROL. No arming, throttle or FC parameter writes.
 const EscLink = ((cfg)=>{
   'use strict';
+  const writeAccess=Symbol('verified transaction');
   const enc=new TextEncoder(), dec=new TextDecoder();
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   const view=b=>new DataView(b.buffer,b.byteOffset,b.byteLength);
@@ -131,7 +132,7 @@ const EscLink = ((cfg)=>{
         }
         return;
       }
-      if(this.rx.length+data.length>4096)return this.fail('Response too long. Check the port and CLI mode.');
+      if(this.rx.length+data.length>16384)return this.fail('Response too long. Check the port and CLI mode.');
       this.rx.push(...data);
       this.buffer+=dec.decode(data).replaceAll('\r','');
     }
@@ -160,24 +161,32 @@ const EscLink = ((cfg)=>{
       try{this.writer?.releaseLock()}catch{}
       try{await this.port.close()}catch{}
     }
-    async command(line){
+    async command(line,access){
+      if(/^(set |save$|reset$|play )/.test(line)&&access!==writeAccess)throw Error('Use a verified device operation.');
       this.guard();
       if(this.pending)throw Error('Another command is still running');
-      if(!/^(info|show|save|get [a-z0-9_]+|set [a-z0-9_]+ -?\d+)$/.test(line))
+      const play=/^play (\S+) ([1-9]\d?|100)$/.exec(line);
+      const isSound=!!play||line.startsWith('set music ');
+      let duration=0;
+      if(play)duration=cfg.sound.native(play[1]).seconds;
+      else if(isSound)cfg.sound.native(line.slice(10));
+      else if(!/^(info|show|help|save|reset|get [a-z0-9_]+|set [a-z0-9_]+ -?\d+)$/.test(line))
         throw Error('Command unavailable');
-      if(line.includes(' ')&&!Object.hasOwn(cfg.byKey,line.split(' ')[1]))throw Error('Unknown setting');
+      if(!isSound&&line.includes(' ')&&!Object.hasOwn(cfg.byKey,line.split(' ')[1]))throw Error('Unknown setting');
+      const label=play?'play':isSound?'set music':line;
       this.buffer='';this.rx=[];this.lateInfo=false;this.pending=true;
       try {
         if(this.fc)await this.send(126,serialPacket(this.uart,line+'\n'));
         else await this.writer.write(enc.encode(line+'\n'));
-        const end=Date.now()+(this.fc?3200:1900);
+        // The CLI replies only after the last event. A timeout must never retry play.
+        const end=Date.now()+(this.fc?3200:1900)+Math.ceil(duration*1050);
         while(true){
           this.guard();
           const match=endOfReply.exec(this.buffer);
           if(match){
             const lines=this.buffer.slice(0,match.index).split('\n');
             if(lines[0]===line)lines.shift(); // Some single-wire converters echo TX.
-            if(match[1]!=='OK')throw Error('ESC rejected command '+line);
+            if(match[1]!=='OK')throw Error('ESC rejected command '+label);
             return lines.join('\n');
           }
           if(Date.now()>=end)break;
@@ -185,56 +194,82 @@ const EscLink = ((cfg)=>{
           if(this.fc){this.guard();if(!endOfReply.test(this.buffer))await this.send(126,serialPacket(this.uart))}
         }
         this.lateInfo=line==='info';
-        if(!this.rx.length)throw Error(line+' · RX 0 B. The browser received no data.'+(this.fc?' Check the UART bridge.':' Check the RX pin on the adapter.'));
-        if(this.buffer===line+'\n')throw Error(line+' · command echo only. The browser received no ESC reply.');
+        if(!this.rx.length)throw Error(label+' · RX 0 B. The browser received no data.'+(this.fc?' Check the UART bridge.':' Check the RX pin on the adapter.'));
+        if(this.buffer===line+'\n')throw Error(label+' · command echo only. The browser received no ESC reply.');
         const header=line==='info'&&this.buffer.match(/^ESCape32 rev\d+\.\d+ \[[A-Za-z0-9_-]+\]$/m);
         const reason=/(?:^|\n)(OK|ERROR)$/.test(this.buffer)?'missing final LF (0A)':'missing terminator OK\\n or ERROR\\n';
-        throw Error((header?header[0]:line)+' · received '+this.rx.length+' B, '+reason+'. See the log.');
+        throw Error((header?header[0]:label)+' · received '+this.rx.length+' B, '+reason+'. See the log.');
       }finally{
         this.pending=false;
-        if(line==='info'||!endOfReply.test(this.buffer))this.notify(rxReport(line,this.rx));
+        if(line==='info'||!endOfReply.test(this.buffer))this.notify(isSound?'RX '+label+' · '+this.rx.length+' B':rxReport(line,this.rx));
       }
     }
     async info(){return cfg.parseInfo(await this.command('info'))}
     async show(){
-      let text=await this.command('show');
-      try{return cfg.parseShow(text)}catch(e){
-        if(!this.fc)throw e;
-        this.notify('Incomplete show response. Reading individual settings…');
-        const rows=[];
-        for(const f of cfg.fields)rows.push(await this.command('get '+f.key));
-        return cfg.parseShow(rows.join('\n'));
-      }
+      return cfg.parseShow(await this.command('show'));
     }
     async read(){
       const info=await this.info();
-      if(!cfg.compatible(info)) throw Error('Detected '+info.target+' rev'+info.rev+'. This profile requires FLYCOLOR3 rev17.3.');
+      this.notify('Detected '+info.target+' · rev'+info.rev);
       const values=await this.show();
-      return {info,values};
+      const reason=cfg.blockReason(info,values);
+      if(reason)this.notify('Read only · '+reason);
+      return {info,values,reason};
     }
-    async apply(before,desired){
-      cfg.check(desired);
-      if(!cfg.changed(before,desired).length)throw Error('No changes');
-      if(cfg.changed(before,desired).some(k=>cfg.byKey[k].fixed))throw Error('Read-only setting');
+    verify(data,expected){
+      if(!cfg.same(expected,data.info))throw Error('Target or revision changed. Read the ESC again.');
+      if(data.reason)throw Error('Read only · '+data.reason);
+    }
+    async verifyBaseline(before,expected){
       const fresh=await this.read();
-      if(fresh.info.rpm!==0)throw Error('Motor is spinning');
+      this.verify(fresh,expected);
       if(cfg.changed(before,fresh.values).length)throw Error('ESC settings changed. Read the ESC again.');
-      let actual=fresh.values;
-      for(let pass=0;pass<2;pass++){
-        for(const k of cfg.order(actual,desired)){
-          if(cfg.byKey[k].fixed)throw Error('Unexpected change to '+k);
-          this.notify('set '+k+' '+desired[k]);
-          const value=await this.command('set '+k+' '+desired[k]);
-          if(value!==k+': '+desired[k])throw Error('ESC adjusted '+k+'. Save canceled.');
-        }
-        actual=await this.show();
-        if(!cfg.changed(actual,desired).length)break;
+    }
+    async preview(text,volume,before,expected){
+      if(!Object.hasOwn(before,'music'))throw Error('The ESC did not report a music setting.');
+      if(!Number.isInteger(volume)||volume<1||volume>100)throw Error('Preview volume must be 1–100%.');
+      const sound=cfg.sound.native(text);
+      const cmd='play '+text+' '+volume;
+      if(this.fc&&cmd.length+1>70)throw Error('Use USB–UART for this preview.');
+      await this.verifyBaseline(before,expected);
+      this.notify('Playing on ESC · '+sound.seconds.toFixed(2)+' s · '+volume+'%');
+      await this.command(cmd,writeAccess);
+    }
+    async apply(before,desired,expected){
+      cfg.check(desired,before);
+      const keys=cfg.order(before,desired);
+      if(this.fc&&keys.includes('music')&&desired.music.length+11>70)throw Error('Use USB–UART for sounds longer than 59 bytes.');
+      if(!keys.length)throw Error('No changes');
+      await this.verifyBaseline(before,expected);
+      // Never send unrequested corrections, even if checkcfg adjusted another field.
+      for(const k of keys){
+        const line='set '+k+' '+desired[k];
+        this.notify(k==='music'?'set music · '+desired.music.length+' B':line);
+        const value=await this.command(line,writeAccess);
+        if(value!==k+': '+desired[k])throw Error('Unexpected reply for '+k+(k==='music'?'':' ('+value+')')+'. Save canceled.');
       }
-      if(cfg.changed(actual,desired).length)throw Error('RAM verification failed. Save canceled.');
+      const ram=await this.read();
+      this.verify(ram,expected);
+      const mismatch=cfg.changed(ram.values,desired);
+      if(mismatch.length)throw Error('RAM differs for '+mismatch.join(', ')+'. Save canceled.');
       this.notify('save · Writing to flash');
-      await this.command('save');
+      await this.command('save',writeAccess);
       const after=await this.read();
+      this.verify(after,expected);
       if(cfg.changed(after.values,desired).length)throw Error('Verification failed after saving.');
+      return after;
+    }
+    async reset(before,expected){
+      await this.verifyBaseline(before,expected);
+      const help=await this.command('help');
+      if(!/^reset[ \t]*$/m.test(help))throw Error('The ESC does not list reset in CLI help.');
+      this.notify('reset · Restoring firmware defaults in flash');
+      await this.command('reset',writeAccess);
+      // resetcfg() includes savecfg(). Never send a second save.
+      const after=await this.read();
+      this.verify(after,expected);
+      if(cfg.changed(before,after.values).some(k=>!Object.hasOwn(before,k)||!Object.hasOwn(after.values,k)))
+        throw Error('Setting list changed after reset. Read the ESC again.');
       return after;
     }
   }
